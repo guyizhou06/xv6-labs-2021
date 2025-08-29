@@ -65,6 +65,34 @@ usertrap(void)
     intr_on();
 
     syscall();
+  } else if(r_scause() == 15){
+    // store page fault: COW 处理
+    uint64 va = r_stval();
+    uint64 va0 = PGROUNDDOWN(va);
+
+    if(va0 >= MAXVA){
+      p->killed = 1;
+    } else {
+      pte_t *pte = walk(p->pagetable, va0, 0);
+
+      if(pte && (*pte & PTE_V) && (*pte & PTE_U) && (*pte & PTE_COW)){
+        uint64 oldpa = PTE2PA(*pte);
+        char *mem = kalloc();
+        if(mem == 0){
+          p->killed = 1;
+        } else {
+          memmove(mem, (void*)oldpa, PGSIZE);
+          uint flags = (PTE_FLAGS(*pte) | PTE_W) & ~PTE_COW;
+          *pte = PA2PTE((uint64)mem) | flags;
+          // 旧物理页引用减一（必要时释放）
+          kfree((void*)oldpa);
+        }
+      } else {
+        // 非 COW 的写页错误，按未处理缺页处理
+        printf("usertrap(): unexpected store fault pid=%d va=%p\n", p->pid, va);
+        p->killed = 1;
+      }
+    }
   } else if((which_dev = devintr()) != 0){
     // ok
   } else {
@@ -217,4 +245,3 @@ devintr()
     return 0;
   }
 }
-

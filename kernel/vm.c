@@ -303,26 +303,33 @@ uvmcopy(pagetable_t old, pagetable_t new, uint64 sz)
   pte_t *pte;
   uint64 pa, i;
   uint flags;
-  char *mem;
 
   for(i = 0; i < sz; i += PGSIZE){
     if((pte = walk(old, i, 0)) == 0)
       panic("uvmcopy: pte should exist");
     if((*pte & PTE_V) == 0)
       panic("uvmcopy: page not present");
+
     pa = PTE2PA(*pte);
     flags = PTE_FLAGS(*pte);
-    if((mem = kalloc()) == 0)
+
+    // 改为共享映射：父子都只读 + COW
+    flags &= ~PTE_W;
+    flags |= PTE_COW;
+
+    // 在子页表建立共享 PTE
+    if(mappages(new, i, PGSIZE, pa, flags) != 0)
       goto err;
-    memmove(mem, (char*)pa, PGSIZE);
-    if(mappages(new, i, PGSIZE, (uint64)mem, flags) != 0){
-      kfree(mem);
-      goto err;
-    }
+
+    // 修改父 PTE：清写，标记 COW
+    *pte = (*pte & ~PTE_W) | PTE_COW;
+
+    // 共享物理页引用 +1
+    kaddref(pa);
   }
   return 0;
 
- err:
+err:
   uvmunmap(new, 0, i / PGSIZE, 1);
   return -1;
 }
@@ -350,9 +357,31 @@ copyout(pagetable_t pagetable, uint64 dstva, char *src, uint64 len)
 
   while(len > 0){
     va0 = PGROUNDDOWN(dstva);
+
+    // 越界保护，避免 walk() 对非法地址 panic
+    if(va0 >= MAXVA)
+      return -1;
+
+    // COW：若目标页为只读 COW，先私有化
+    pte_t *pte = walk(pagetable, va0, 0);
+    if(pte == 0 || (*pte & PTE_V) == 0 || (*pte & PTE_U) == 0)
+      return -1;
+    if(*pte & PTE_COW){
+      uint64 oldpa = PTE2PA(*pte);
+      char *mem = kalloc();
+      if(mem == 0)
+        return -1;
+      memmove(mem, (void*)oldpa, PGSIZE);
+      uint flags = (PTE_FLAGS(*pte) | PTE_W) & ~PTE_COW;
+      *pte = PA2PTE((uint64)mem) | flags;
+      // 旧页引用减一（必要时释放）
+      kfree((void*)oldpa);
+    }
+
     pa0 = walkaddr(pagetable, va0);
     if(pa0 == 0)
       return -1;
+
     n = PGSIZE - (dstva - va0);
     if(n > len)
       n = len;
