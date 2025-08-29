@@ -432,3 +432,34 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return -1;
   }
 }
+
+/* ---------------- vmprint implementation ---------------- */
+
+static void
+vmprint_walk(pagetable_t pt, int level)
+{
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pt[i];
+    if((pte & PTE_V) == 0)
+      continue;
+
+    // 固定缩进：顶层也打印一个“ ..”
+    for(int d = 0; d < level + 1; d++)
+      printf(" ..");
+
+    printf("%d: pte %p pa %p\n", i, (void*)pte, (void*)PTE2PA(pte));
+
+    // 非叶子（无 R/W/X）继续下钻
+    if((pte & (PTE_R | PTE_W | PTE_X)) == 0){
+      pagetable_t next = (pagetable_t)PTE2PA(pte);
+      vmprint_walk(next, level + 1);
+    }
+  }
+}
+
+void
+vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  vmprint_walk(pagetable, 0);
+}

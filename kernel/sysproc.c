@@ -59,7 +59,6 @@ sys_sleep(void)
   int n;
   uint ticks0;
 
-
   if(argint(0, &n) < 0)
     return -1;
   acquire(&tickslock);
@@ -74,16 +73,6 @@ sys_sleep(void)
   release(&tickslock);
   return 0;
 }
-
-
-#ifdef LAB_PGTBL
-int
-sys_pgaccess(void)
-{
-  // lab pgtbl: your code here.
-  return 0;
-}
-#endif
 
 uint64
 sys_kill(void)
@@ -107,3 +96,43 @@ sys_uptime(void)
   release(&tickslock);
   return xticks;
 }
+
+#ifdef LAB_PGTBL
+// pgaccess(start_va, len, user_mask_ptr)
+// 将从 start_va 开始的 len 个页的访问位收集到位图并复制到用户缓冲区。
+// 返回 0 表示成功。
+uint64
+sys_pgaccess(void)
+{
+  uint64 start;   // 起始用户虚拟地址
+  int len;        // 页数
+  uint64 uaddr;   // 用户态结果缓冲区地址
+  struct proc *p = myproc();
+
+  if(argaddr(0, &start) < 0 || argint(1, &len) < 0 || argaddr(2, &uaddr) < 0)
+    return -1;
+
+  if(len < 0)
+    return -1;
+  if(len > 64)    // 简单上限，满足测试需要
+    len = 64;
+
+  uint64 mask = 0;
+  for(int i = 0; i < len; i++){
+    uint64 va = PGROUNDDOWN(start) + (uint64)i * PGSIZE;
+    pte_t *pte = walk(p->pagetable, va, 0);
+    if(pte && (*pte & PTE_V) && (*pte & PTE_U)){
+      if(*pte & PTE_A){
+        mask |= (1ULL << i);
+        // 清掉访问位，便于下次检测
+        *pte &= ~PTE_A;
+      }
+    }
+  }
+
+  if(copyout(p->pagetable, uaddr, (char*)&mask, sizeof(mask)) < 0)
+    return -1;
+
+  return 0;
+}
+#endif

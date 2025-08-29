@@ -1,0 +1,9 @@
+Q1: Which other system call(s) could be made faster using this shared page? Explain how.
+A1: uptime 可以复用共享页：在 USYSCALL 页中再放一个只读的 ticks 计数（或单调时间戳），用户态直接读取而无需陷入内核；同时也可放 getppid 等只读的小字段（父进程 pid）以避免系统调用开销。
+
+Q2: Explain the output of vmprint in terms of Fig 3-4. What does page 0 contain? What is in page 2? When running in user mode, could the process read/write the memory mapped by page 1? What does the third to last page contain?
+A2: 顶层页表有少量有效项：低地址处的多级项映射程序镜像，末尾的 3 个项映射 USYSCALL、TRAPFRAME 和 TRAMPOLINE。
+- page 0：进程的用户代码/数据起始页（ELF 载入的最低页）。
+- page 2：紧随其后的用户数据/零页（bss）或程序映像的下一页（取决于 ELF 段大小）。
+- page 1：这是用户栈保护页（PTE_U 被清除），用户态不能读/写。
+- 倒数第三页：USYSCALL 共享页（只读、用户可读），提供 ugetpid 等快速路径。
